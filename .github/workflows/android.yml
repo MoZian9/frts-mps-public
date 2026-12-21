@@ -1,0 +1,154 @@
+name: android
+
+on:
+  push:
+    branches: [ main ]
+    # SQL and docs do not change the APK: applying a migration is a database
+    # step, and rebuilding the app for it would only churn the download links.
+    paths-ignore:
+      - 'supabase/**'
+      - 'docs/**'
+      - '**.md'
+      # Changing how the app is built must not ship a new build: a rebuild
+      # replaces the APK bytes under the same version, and the download link
+      # would hand out a file whose fingerprint nobody has published yet.
+      - '.github/**'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Signing material, from secrets, never from the repo
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -e
+          mkdir -p signing
+          printf '%s' "$KEYSTORE_B64" | base64 -d > signing/frts.jks
+          {
+            echo "storeFile=signing/frts.jks"
+            echo "storePassword=$STORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > signing/signing.properties
+
+      - name: One version for every target
+        run: |
+          set -e
+          # The single source of truth. The site and the Windows installer read
+          # this same file; nothing else in any repo may name a version.
+          V=$(curl -fsSL "https://raw.githubusercontent.com/MoZian9/frts-mps-releases/main/version.json?t=$(date +%s)")
+          CODE=$(echo "$V" | python3 -c "import json,sys; print(json.load(sys.stdin)['code'])")
+          NAME=$(echo "$V" | python3 -c "import json,sys; print(json.load(sys.stdin)['name'])")
+          echo "building $NAME ($CODE)"
+          {
+            echo "VERSION_CODE=$CODE"
+            echo "VERSION_NAME=$NAME"
+            echo "CLIENT_VERSION_CODE=$CODE"
+            echo "CLIENT_VERSION_NAME=$NAME"
+            echo "ADMIN_VERSION_CODE=$CODE"
+            echo "ADMIN_VERSION_NAME=$NAME"
+          } >> "$GITHUB_ENV"
+
+      - name: Build signed release APKs
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: ./gradlew :client:assembleRelease :admin:assembleRelease --no-daemon --stacktrace
+
+      - name: Collect APKs
+        run: |
+          mkdir -p out
+          cp client/build/outputs/apk/release/client-release.apk out/frts-mps-client.apk
+          cp admin/build/outputs/apk/release/admin-release.apk out/frts-mps-admin.apk
+          ls -l out
+
+      - name: Publish to the release repositories
+        if: ${{ vars.PUBLISH == 'true' }}
+        env:
+          TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          set -e
+          export GH_TOKEN="$TOKEN"
+          CODE="$VERSION_CODE"; NAME="$VERSION_NAME"
+
+          # A versioned release for the record.
+          versioned() {
+            REPO="$1"; TAG="$2"; FILE="$3"; TITLE="$4"
+            if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+              echo "$TAG already there, leaving it"
+            else
+              gh release create "$TAG" --repo "$REPO" --title "$TITLE" --notes "build $CODE" "$FILE"
+            fi
+          }
+          # The fixed tag the download page links to. Same asset name every time:
+          # the old file is removed and the new one uploaded under that name, so
+          # the URL never changes.
+          current() {
+            REPO="$1"; TAG="$2"; FILE="$3"; TITLE="$4"
+            if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+              gh release upload "$TAG" "$FILE" --repo "$REPO" --clobber
+              gh release edit "$TAG" --repo "$REPO" --title "$TITLE" --notes "build $CODE, version $NAME"
+            else
+              gh release create "$TAG" --repo "$REPO" --title "$TITLE" --notes "build $CODE, version $NAME" "$FILE"
+            fi
+          }
+
+          versioned MoZian9/frts-mps-releases    "client-v$NAME" out/frts-mps-client.apk "FRTS MPS client $NAME"
+          versioned MoZian9/frts-admin-releases  "admin-v$NAME"  out/frts-mps-admin.apk  "FRTS MPS admin $NAME"
+          current   MoZian9/frts-mps-releases    "client-current" out/frts-mps-client.apk "FRTS MPS client — current"
+          current   MoZian9/frts-mps-releases    "admin-current"  out/frts-mps-admin.apk  "FRTS MPS admin — current"
+
+      # The row the app reads has to name the file that was just uploaded. A
+      # build that publishes bytes and leaves the row alone makes every update
+      # fail with «الملف اللي نزل مش سليم»: the download is fine, the published
+      # fingerprint is old.
+      - name: The published fingerprint is this build's file
+        if: ${{ vars.PUBLISH == 'true' }}
+        env:
+          SUPA_URL: ${{ secrets.SUPABASE_URL }}
+          SUPA_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          RELEASE_SECRET: ${{ secrets.FRTS_RELEASE_SECRET }}
+        run: |
+          set -e
+          if [ -z "$RELEASE_SECRET" ]; then
+            echo "FRTS_RELEASE_SECRET is not set, so the release row cannot be written"
+            exit 1
+          fi
+          publish_row() {
+            APP="$1"; FILE="$2"; URL="$3"
+            SHA=$(sha256sum "$FILE" | cut -d' ' -f1)
+            BODY=$(printf '{"p_secret":"%s","p_app":"%s","p_platform":"android","p_code":%s,"p_name":"%s","p_url":"%s","p_sha":"%s","p_notes":"%s"}' \
+              "$RELEASE_SECRET" "$APP" "$VERSION_CODE" "$VERSION_NAME" "$URL" "$SHA" "$VERSION_NAME")
+            OUT=$(curl -sS -X POST "$SUPA_URL/rest/v1/rpc/frts_release_publish" \
+              -H "apikey: $SUPA_KEY" -H "Authorization: Bearer $SUPA_KEY" \
+              -H "Content-Type: application/json" -d "$BODY")
+            echo "$APP row: $OUT"
+            echo "$OUT" | grep -q '"ok": *true' || { echo "the release row was not written for $APP"; exit 1; }
+          }
+          publish_row client out/frts-mps-client.apk "https://github.com/MoZian9/frts-mps-releases/releases/download/client-current/frts-mps-client.apk"
+          publish_row admin  out/frts-mps-admin.apk  "https://github.com/MoZian9/frts-mps-releases/releases/download/admin-current/frts-mps-admin.apk"
+
+          # Read it back the way the app does, and compare with the file on disk.
+          for pair in "client out/frts-mps-client.apk" "admin out/frts-mps-admin.apk"; do
+            A="${pair% *}"; F="${pair#* }"
+            WANT=$(sha256sum "$F" | cut -d' ' -f1)
+            GOT=$(curl -sS -X POST "$SUPA_URL/rest/v1/rpc/frts_latest_release" \
+              -H "apikey: $SUPA_KEY" -H "Authorization: Bearer $SUPA_KEY" \
+              -H "Content-Type: application/json" \
+              -d "{\"p_app\":\"$A\",\"p_platform\":\"android\"}" | jq -r '.sha256 // ""')
+            echo "$A: file $WANT, row $GOT"
+            if [ "$WANT" != "$GOT" ]; then echo "the row and the published file disagree for $A"; exit 1; fi
+          done

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The designed cold-start screen: the company mark on the app's own paper,
+     centred, with nothing else moving. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#F7F9F7" />
+        </shape>
+    </item>
+    <item android:width="132dp" android:height="132dp" android:gravity="center">
+        <bitmap android:src="@drawable/brand_mark" android:gravity="center" />
+    </item>
+</layer-list>

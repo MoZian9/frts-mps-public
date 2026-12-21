@@ -1,0 +1,23 @@
+{
+  "project_info": {
+    "project_number": "569754280790",
+    "project_id": "impostergamezian",
+    "storage_bucket": "impostergamezian.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:569754280790:android:5066df0ce240cd1162ecf7",
+        "android_client_info": {
+          "package_name": "com.frts.mps.admin"
+        }
+      },
+      "api_key": [
+        {
+          "current_key": "AIzaSyD0paVfFjSH7xnyUOKC1ekbaL6nYnT6_WE"
+        }
+      ]
+    }
+  ],
+  "configuration_version": "1"
+}

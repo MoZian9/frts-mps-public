@@ -1,0 +1,4 @@
+signing/
+*.jks
+*.keystore
+supabase/.temp/

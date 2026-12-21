@@ -1,0 +1,110 @@
+name: windows
+# The Windows app is the web client in an Electron shell, so it is built from
+# the web repo and published from here, where the release token lives.
+on:
+  workflow_dispatch:
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: MoZian9/frts-web
+          ref: main
+          token: ${{ secrets.RELEASE_TOKEN }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: The one version every target reports
+        shell: bash
+        run: |
+          set -e
+          V=$(curl -fsSL "https://raw.githubusercontent.com/MoZian9/frts-mps-releases/main/version.json?t=$(date +%s)")
+          NAME=$(echo "$V" | python3 -c "import json,sys; print(json.load(sys.stdin)['name'])")
+          CODE=$(echo "$V" | python3 -c "import json,sys; print(json.load(sys.stdin)['code'])")
+          PKG=$(python3 -c "import json;print(json.load(open('desktop/package.json'))['version'])")
+          echo "version.json says $NAME, the desktop package says $PKG"
+          test "$NAME" = "$PKG"
+          echo "VERSION_NAME=$NAME" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$CODE" >> "$GITHUB_ENV"
+      - name: Install
+        working-directory: desktop
+        run: npm install
+      - name: Build the installer
+        working-directory: desktop
+        run: npm run dist:win
+      - name: Build the admin installer
+        working-directory: desktop
+        shell: bash
+        env:
+          FRTS_ADMIN: '1'
+        run: npm run dist:win:admin
+      - name: Publish to the fixed Windows link
+        working-directory: desktop
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        shell: bash
+        run: |
+          set -e
+          # One fixed name per app, so the download links never change.
+          cp dist/FRTS-Services-Setup-*.exe dist/FRTS-Services-Setup.exe
+          # the admin build already lands under its fixed name
+          ls -l dist/*.exe
+          publish() {
+            REPO=MoZian9/frts-desktop-releases
+            TAG="$1"; FILE="$2"; TITLE="$3"
+            if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+              gh release upload "$TAG" "$FILE" --repo "$REPO" --clobber
+              gh release edit "$TAG" --repo "$REPO" --title "$TITLE" --notes "version $VERSION_NAME"
+            else
+              gh release create "$TAG" "$FILE" --repo "$REPO" --title "$TITLE" --notes "version $VERSION_NAME"
+            fi
+          }
+          publish desktop-current dist/FRTS-Services-Setup.exe "FRTS Services for Windows — current"
+          publish admin-current   dist/FRTS-Admin-Setup.exe     "FRTS Admin for Windows — current"
+          # The names from before the rename are still in old links and in the
+          # release history. They must carry this same build, never an older
+          # one: a stale asset here reinstalls the old shell over the new app.
+          cp dist/FRTS-Services-Setup.exe dist/FRTS-MPS-Setup.exe
+          cp dist/FRTS-Admin-Setup.exe    dist/FRTS-MPS-Admin-Setup.exe
+          gh release upload desktop-current dist/FRTS-MPS-Setup.exe       --repo MoZian9/frts-desktop-releases --clobber
+          gh release upload admin-current   dist/FRTS-MPS-Admin-Setup.exe --repo MoZian9/frts-desktop-releases --clobber
+
+      # The same rule as the phone: the row the desktop app reads names the file
+      # that was just uploaded, with that file's own fingerprint.
+      - name: The published fingerprint is this build's file
+        shell: bash
+        working-directory: desktop
+        env:
+          SUPA_URL: ${{ secrets.SUPABASE_URL }}
+          SUPA_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          RELEASE_SECRET: ${{ secrets.FRTS_RELEASE_SECRET }}
+        run: |
+          set -e
+          if [ -z "$RELEASE_SECRET" ]; then
+            echo "FRTS_RELEASE_SECRET is not set, so the release row cannot be written"
+            exit 1
+          fi
+          publish_row() {
+            APP="$1"; FILE="$2"; URL="$3"
+            SHA=$(sha256sum "$FILE" | cut -d' ' -f1)
+            BODY=$(printf '{"p_secret":"%s","p_app":"%s","p_platform":"desktop","p_code":%s,"p_name":"%s","p_url":"%s","p_sha":"%s","p_notes":"%s"}' \
+              "$RELEASE_SECRET" "$APP" "$VERSION_CODE" "$VERSION_NAME" "$URL" "$SHA" "$VERSION_NAME")
+            OUT=$(curl -sS -X POST "$SUPA_URL/rest/v1/rpc/frts_release_publish" \
+              -H "apikey: $SUPA_KEY" -H "Authorization: Bearer $SUPA_KEY" \
+              -H "Content-Type: application/json" -d "$BODY")
+            echo "$APP row: $OUT"
+            echo "$OUT" | grep -q '"ok": *true' || { echo "the release row was not written for $APP"; exit 1; }
+          }
+          publish_row client "dist/FRTS-Services-Setup.exe" "https://github.com/MoZian9/frts-desktop-releases/releases/download/desktop-current/FRTS-Services-Setup.exe"
+          publish_row admin  "dist/FRTS-Admin-Setup.exe"     "https://github.com/MoZian9/frts-desktop-releases/releases/download/admin-current/FRTS-Admin-Setup.exe"
+          for pair in "client dist/FRTS-Services-Setup.exe" "admin dist/FRTS-Admin-Setup.exe"; do
+            A="${pair% *}"; F="${pair#* }"
+            WANT=$(sha256sum "$F" | cut -d' ' -f1)
+            GOT=$(curl -sS -X POST "$SUPA_URL/rest/v1/rpc/frts_latest_release" \
+              -H "apikey: $SUPA_KEY" -H "Authorization: Bearer $SUPA_KEY" \
+              -H "Content-Type: application/json" \
+              -d "{\"p_app\":\"$A\",\"p_platform\":\"desktop\"}" | jq -r '.sha256 // ""')
+            echo "$A: file $WANT, row $GOT"
+            if [ "$WANT" != "$GOT" ]; then echo "the row and the published file disagree for $A"; exit 1; fi
+          done

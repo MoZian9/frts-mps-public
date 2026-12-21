@@ -1,0 +1,271 @@
+-- 0017: the settled speed ladder and where the date comes from.
+--
+--   speed_asap  200  the site's as-soon-as-possible
+--   speed_3d    150
+--   speed_4d    100
+--   speed_5d     50
+--   speed_pick       he picks the date; the price follows the distance
+--
+-- The day options are relative and their date is computed when the order is
+-- approved. speed_pick stores the date he chose. The old keys stay in place so
+-- a build that is already installed keeps working.
+
+insert into frts_prices (key, amount) values ('speed_asap', 200)
+    on conflict (key) do update set amount = excluded.amount, updated_at = now();
+insert into frts_prices (key, amount) values ('speed_3d', 150)
+    on conflict (key) do update set amount = excluded.amount, updated_at = now();
+insert into frts_prices (key, amount) values ('speed_4d', 100)
+    on conflict (key) do update set amount = excluded.amount, updated_at = now();
+insert into frts_prices (key, amount) values ('speed_5d', 50)
+    on conflict (key) do update set amount = excluded.amount, updated_at = now();
+insert into frts_prices (key, amount) values ('speed_24h', 200)
+    on conflict (key) do update set amount = excluded.amount, updated_at = now();
+insert into frts_prices (key, amount) values ('speed_2d', 150)
+    on conflict (key) do update set amount = excluded.amount, updated_at = now();
+
+drop function if exists frts_order_create(text, text, jsonb, text, text, boolean, text);
+
+create or replace function frts_order_create(p_key text, p_kind text, p_items jsonb,
+                                             p_shot text default null, p_note text default null,
+                                             p_is_album boolean default false,
+                                             p_album_date text default null,
+                                             p_album_speed text default null)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare
+    d frts_devices;
+    o frts_orders;
+    it jsonb;
+    i int := 0;
+    v_speed text;
+    v_price int;
+    v_due date;
+    v_total int := 0;
+    v_pct int := 0;
+    v_disc int := 0;
+    v_cheap uuid;
+    v_cheap_price int;
+    v_all_asap boolean;
+    v_any_24 boolean;
+    v_beat frts_beats;
+    v_platforms text[];
+    v_pname text;
+    v_album boolean := coalesce(p_is_album, false);
+    v_album_date date;
+    v_days int;
+begin
+    d := _frts_device(p_key, null);
+    if d.blocked then raise exception 'blocked'; end if;
+
+    if p_kind = 'track' then
+        if p_items is null or jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then
+            raise exception 'no_items';
+        end if;
+        -- An album is one release: it carries one date for every track in it.
+        if v_album and jsonb_array_length(p_items) > 1 then
+            if jsonb_array_length(p_items) > 20 then raise exception 'album_too_many'; end if;
+            v_album_date := nullif(btrim(coalesce(p_album_date, '')), '')::date;
+            if coalesce(nullif(btrim(coalesce(p_album_speed, '')), ''), '') = 'speed_pick'
+               and v_album_date is null then
+                raise exception 'album_date_required';
+            end if;
+            if v_album_date is not null and v_album_date < current_date + 3 then
+                raise exception 'date_too_soon';
+            end if;
+        end if;
+        insert into frts_orders (device_id, kind, status, transfer_path, note, is_test, is_album, album_date)
+        values (d.id, 'track', 'pending_review', p_shot, p_note, d.is_test, v_album, v_album_date)
+        returning * into o;
+
+        for it in select * from jsonb_array_elements(p_items) loop
+            i := i + 1;
+            if coalesce(btrim(it->>'track_name'), '') = '' then raise exception 'track_name_required'; end if;
+            if coalesce(btrim(it->>'artist_name'), '') = '' then raise exception 'artist_name_required'; end if;
+            if coalesce(it->>'audio_path', '') = '' then raise exception 'audio_required'; end if;
+            if coalesce(it->>'cover_path', '') = '' then raise exception 'cover_required'; end if;
+
+            v_platforms := array(select jsonb_array_elements_text(coalesce(it->'platforms', '[]'::jsonb)));
+            if coalesce(array_length(v_platforms, 1), 0) = 0 then raise exception 'platforms_required'; end if;
+            foreach v_pname in array v_platforms loop
+                if not exists (select 1 from frts_platforms where name = v_pname and active) then
+                    raise exception 'unknown_platform:%', v_pname;
+                end if;
+            end loop;
+
+            if coalesce((it->>'has_profile')::boolean, false)
+               and coalesce(btrim(it->>'spotify_url'), '') = '' then
+                raise exception 'spotify_required';
+            end if;
+
+            -- An album carries one speed and one date for every track in it.
+            v_speed := coalesce(nullif(btrim(coalesce(p_album_speed, '')), ''), it->>'speed');
+
+            if v_speed = 'speed_pick' then
+                -- he picked the date himself; the price follows the distance
+                v_due := coalesce(v_album_date, nullif(it->>'due_date', '')::date);
+                if v_due is null then raise exception 'date_required'; end if;
+                if v_due < current_date + 3 then raise exception 'date_too_soon'; end if;
+                v_days := v_due - current_date;
+                v_price := case
+                    when v_days <= 3 then (select amount from frts_prices where key = 'speed_3d')
+                    when v_days = 4  then (select amount from frts_prices where key = 'speed_4d')
+                    else (select amount from frts_prices where key = 'speed_5d') end;
+                if v_price is null then raise exception 'price_missing'; end if;
+            else
+                select amount into v_price from frts_prices where key = v_speed;
+                if v_price is null then raise exception 'unknown_speed:%', v_speed; end if;
+                v_due := case v_speed
+                            when 'speed_asap' then null
+                            when 'speed_3d'   then current_date + 3
+                            when 'speed_4d'   then current_date + 4
+                            when 'speed_5d'   then current_date + 5
+                            when 'speed_24h'  then current_date + 1
+                            when 'speed_2d'   then current_date + 2
+                            else null end;
+                if v_album_date is not null then v_due := v_album_date; end if;
+            end if;
+
+            insert into frts_track_items (
+                order_id, position, track_name, artist_name, explicit, genre, platforms,
+                has_profile, spotify_url, apple_url, speed, due_date, price,
+                audio_path, cover_path, audio_bytes, cover_bytes, audio_parts,
+                audio_language, secondary_genre, instrumental, version_type, version_note,
+                featured_artist, songwriter
+            ) values (
+                o.id, i, btrim(it->>'track_name'), btrim(it->>'artist_name'),
+                coalesce((it->>'explicit')::boolean, false), nullif(btrim(it->>'genre'), ''),
+                v_platforms, coalesce((it->>'has_profile')::boolean, false),
+                nullif(btrim(it->>'spotify_url'), ''), nullif(btrim(it->>'apple_url'), ''),
+                v_speed, v_due, v_price,
+                it->>'audio_path', it->>'cover_path',
+                nullif(it->>'audio_bytes', '')::bigint, nullif(it->>'cover_bytes', '')::bigint,
+                coalesce(nullif(it->>'audio_parts', '')::int, 1),
+                nullif(btrim(coalesce(it->>'language', '')), ''),
+                nullif(btrim(coalesce(it->>'secondary_genre', '')), ''),
+                coalesce((it->>'instrumental')::boolean, false),
+                coalesce(nullif(btrim(coalesce(it->>'version_type', '')), ''), 'standard'),
+                nullif(btrim(coalesce(it->>'version_note', '')), ''),
+                nullif(btrim(coalesce(it->>'featured_artist', '')), ''),
+                coalesce(nullif(btrim(coalesce(it->>'songwriter', '')), ''), 'original')
+            );
+        end loop;
+
+        select id, price into v_cheap, v_cheap_price
+        from frts_track_items where order_id = o.id order by price asc, position asc limit 1;
+        select bool_and(speed in ('speed_asap')), bool_or(speed in ('speed_asap'))
+        into v_all_asap, v_any_24 from frts_track_items where order_id = o.id;
+
+        -- Settled: two tracks or more get a discount on exactly one track, the
+        -- cheapest. 35% when every track is on the 6-to-48-hour option, 25%
+        -- otherwise. One track alone pays its own price.
+        if (select count(*) from frts_track_items where order_id = o.id) >= 2 then
+            if v_all_asap then v_pct := 35; else v_pct := 25; end if;
+        end if;
+
+        -- The discount is a multi-track rule: a single track pays its own price.
+        if v_pct > 0 and (select count(*) from frts_track_items where order_id = o.id) > 1 then
+            v_disc := round(v_cheap_price * v_pct / 100.0);
+            update frts_track_items set discount_pct = v_pct, discount_amount = v_disc where id = v_cheap;
+        end if;
+
+        select coalesce(sum(price), 0) - coalesce(sum(discount_amount), 0) into v_total
+        from frts_track_items where order_id = o.id;
+        update frts_orders set total = v_total where id = o.id;
+
+    elsif p_kind = 'beat' then
+        select * into v_beat from frts_beats where id = (p_items->>'beat_id')::uuid;
+        if v_beat.id is null or not v_beat.active then raise exception 'beat_not_found'; end if;
+        if v_beat.sold then raise exception 'beat_sold'; end if;
+        select amount into v_price from frts_prices where key = 'beat_ready';
+        insert into frts_orders (device_id, kind, status, transfer_path, note, total, is_test)
+        values (d.id, 'beat', 'pending_review', p_shot, p_note, v_price, d.is_test) returning * into o;
+        insert into frts_beat_items (order_id, beat_id, price) values (o.id, v_beat.id, v_price);
+
+    elsif p_kind = 'custom' then
+        if coalesce(btrim(p_items->>'name'), '') = '' then raise exception 'name_required'; end if;
+        if coalesce(btrim(p_items->>'whatsapp'), '') = '' then raise exception 'whatsapp_required'; end if;
+        select amount into v_price from frts_prices where key = 'custom_beat';
+        insert into frts_orders (device_id, kind, status, note, total, is_test)
+        values (d.id, 'custom', 'pending_review', p_note, v_price, d.is_test) returning * into o;
+        insert into frts_beat_items (order_id, custom_name, custom_whatsapp, price)
+        values (o.id, btrim(p_items->>'name'), btrim(p_items->>'whatsapp'), v_price);
+    else
+        raise exception 'bad_kind';
+    end if;
+
+    insert into frts_messages (device_id, order_id, body)
+    values (d.id, o.id, 'received');
+    return jsonb_build_object('order_id', o.id, 'total', coalesce(v_total, v_price),
+                              'discount', v_disc, 'is_album', o.is_album);
+end $$;
+
+
+
+-- The date is set from the approval moment for every relative tier. A picked
+-- date stays the date he picked.
+create or replace function frts_admin_decide(p_token text, p_order_id uuid, p_decision text,
+                                             p_reason text default null, p_timing text default null)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare a frts_admins; o frts_orders; n int := 0; b frts_beat_items; v_timing text;
+begin
+    a := _frts_admin(p_token);
+    select * into o from frts_orders where id = p_order_id for update;
+    if o.id is null then raise exception 'not_found'; end if;
+    if o.status <> 'pending_review' then raise exception 'already_handled'; end if;
+
+    if p_decision = 'approve' then
+        v_timing := nullif(btrim(coalesce(p_timing, '')), '');
+        if o.kind = 'track' then
+            update frts_track_items set
+                due_date = case speed
+                              when 'speed_asap' then null
+                              when 'speed_3d' then current_date + 3
+                              when 'speed_4d' then current_date + 4
+                              when 'speed_5d' then current_date + 5
+                              when 'speed_24h' then current_date + 1
+                              when 'speed_2d' then current_date + 2
+                              else due_date end
+            where order_id = o.id and status = 'pending_review';
+
+            update frts_track_items set
+                final_track_name   = coalesce(final_track_name, track_name),
+                final_artist_name  = coalesce(final_artist_name, artist_name),
+                final_explicit     = coalesce(final_explicit, explicit),
+                final_genre        = coalesce(final_genre, genre),
+                final_platforms    = coalesce(final_platforms, platforms),
+                final_has_profile  = coalesce(final_has_profile, has_profile),
+                final_spotify_url  = coalesce(final_spotify_url, spotify_url),
+                final_apple_url    = coalesce(final_apple_url, apple_url),
+                final_release_date = coalesce(final_release_date, due_date),
+                status = 'approved', upload_state = 'queued', updated_at = now()
+            where order_id = o.id and status = 'pending_review';
+            get diagnostics n = row_count;
+        elsif o.kind = 'beat' then
+            select * into b from frts_beat_items where order_id = o.id;
+            if b.beat_id is not null then
+                update frts_beats set sold = true, sold_order_id = o.id, sold_device_id = o.device_id
+                where id = b.beat_id;
+                insert into frts_purchases (device_id, order_id, beat_id)
+                values (o.device_id, o.id, b.beat_id);
+            end if;
+        end if;
+        update frts_orders set status = 'approved', decided_by = a.id, decided_at = now(),
+            timing_note = v_timing,
+            timing_set_at = case when v_timing is null then timing_set_at else now() end,
+            updated_at = now()
+        where id = o.id;
+        insert into frts_messages (device_id, order_id, admin_id, body)
+        values (o.device_id, o.id, a.id, 'approved');
+        return jsonb_build_object('ok', true, 'queued', n, 'timing_note', v_timing);
+    elsif p_decision = 'reject' then
+        if coalesce(btrim(coalesce(p_reason, '')), '') = '' then raise exception 'reason_required'; end if;
+        update frts_track_items set status = 'rejected', updated_at = now()
+        where order_id = o.id and status = 'pending_review';
+        update frts_orders set status = 'rejected', reject_reason = btrim(p_reason),
+            decided_by = a.id, decided_at = now(), updated_at = now() where id = o.id;
+        insert into frts_messages (device_id, order_id, admin_id, body)
+        values (o.device_id, o.id, a.id, btrim(p_reason));
+        return jsonb_build_object('ok', true);
+    else
+        raise exception 'bad_decision';
+    end if;
+end $$;

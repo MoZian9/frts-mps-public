@@ -1,0 +1,46 @@
+name: screenshots
+
+# Renders the real screens on the JVM and keeps the PNGs. No emulator, nothing
+# published: this exists so the app can be shown without breaking the capture
+# block on a phone.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ wip-pending-list ]
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Render the screens
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: ./gradlew :client:testDebugUnitTest :admin:testDebugUnitTest -Proborazzi.test.record=true --no-daemon --stacktrace
+      - name: Show what was rendered
+        if: always()
+        run: ls -R client/build/screenshots admin/build/screenshots || true
+      # Artifact storage is capped, so the PNGs go where they can always be
+      # fetched: the public releases repo, under screens/.
+      - name: Publish the images
+        if: always()
+        env:
+          TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          set -e
+          git clone --depth 1 "https://x-access-token:$TOKEN@github.com/MoZian9/frts-mps-releases.git" /tmp/rel
+          mkdir -p /tmp/rel/screens
+          cp client/build/screenshots/*.png /tmp/rel/screens/ 2>/dev/null || true
+          cp admin/build/screenshots/*.png /tmp/rel/screens/ 2>/dev/null || true
+          cd /tmp/rel
+          git config user.email "instinct@frts.local"
+          git config user.name "FRTS build"
+          git add screens
+          git commit -m "screens: the current build" || echo "nothing changed"
+          git push
