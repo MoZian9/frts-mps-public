@@ -55,3 +55,13 @@ end $function$;
 grant execute on function public.frts_admin_spotify_requests(text) to anon, authenticated, service_role;
 grant execute on function public.frts_admin_spotify_request_delete(text, uuid) to anon, authenticated, service_role;
 grant execute on function public.frts_admin_spotify_requests_clear(text) to anon, authenticated, service_role;
+
+-- The duplicates themselves go: for each artist the newest request stays and
+-- the older copies are removed, so deleting the shown row does not bring a
+-- stale twin back.
+delete from frts_spotify_requests r
+ where exists (
+   select 1 from frts_spotify_requests k
+    where coalesce(k.artist_uri, k.artist_link, k.id::text) = coalesce(r.artist_uri, r.artist_link, r.id::text)
+      and k.requested_at > r.requested_at
+ );
