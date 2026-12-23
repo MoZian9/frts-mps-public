@@ -184,6 +184,10 @@ class ScreensTest {
             )
         )
         shot("chat-ar-light") {
+            // The phone lays the Arabic app out rtl, so the render does too.
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Rtl
+            ) {
             Column(Modifier.fillMaxSize()) {
                 ChatThread(
                     messages = messages,
@@ -200,6 +204,7 @@ class ScreensTest {
                     onSendVoice = { _, _ -> },
                     onAttach = {}
                 )
+            }
             }
         }
     }

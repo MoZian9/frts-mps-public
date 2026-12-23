@@ -159,6 +159,10 @@ class AdminScreensTest {
                     modifier = Modifier.fillMaxSize(),
                     color = androidx.compose.material3.MaterialTheme.colorScheme.background
                 ) {
+                    // The phone lays the Arabic app out rtl, so the render does too.
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Rtl
+                    ) {
                     androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
                         com.frts.mps.core.ui.ChatThread(
                             messages = messages,
@@ -175,6 +179,7 @@ class AdminScreensTest {
                             onSendVoice = { _, _ -> },
                             onAttach = {}
                         )
+                    }
                     }
                 }
             }

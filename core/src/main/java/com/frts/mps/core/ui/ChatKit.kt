@@ -61,10 +61,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -253,17 +255,24 @@ private fun ChatBubble(
         else -> MaterialTheme.colorScheme.surface
     }
 
+    // His own messages sit on the right of the screen and the other side on the
+    // left, whatever the reading direction is, the way a messenger does it.
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     Row(
         Modifier.fillMaxWidth().padding(top = if (firstOfGroup) 2.dp else 0.dp),
         horizontalArrangement = when {
             system -> Arrangement.Center
-            mine -> Arrangement.End
-            else -> Arrangement.Start
+            mine == rtl -> Arrangement.Start
+            else -> Arrangement.End
         }
     ) {
         Column(
             modifier = Modifier.widthIn(max = 320.dp),
-            horizontalAlignment = if (mine) Alignment.End else Alignment.Start
+            horizontalAlignment = when {
+                system -> Alignment.CenterHorizontally
+                mine == rtl -> Alignment.Start
+                else -> Alignment.End
+            }
         ) {
             // Who wrote it, on its own line above the bubble. A long name is cut
             // with an ellipsis instead of stretching the bubble or wrapping, and
