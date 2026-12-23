@@ -278,7 +278,11 @@ fun MessagesScreen(state: AppState, arabic: Boolean, onSettings: () -> Unit) {
                 com.frts.mps.core.ui.chatMessageOf(
                     o,
                     mine = o.optBoolean("from_client"),
-                    sender = if (o.optBoolean("is_system")) "" else Str.fromStudio.of(arabic)
+                    sender = when {
+                        o.optBoolean("is_system") -> Str.fromStudio.of(arabic)
+                        o.optBoolean("from_client") -> Str.you.of(arabic)
+                        else -> Str.admin.of(arabic)
+                    }
                 )
             }
         }

@@ -219,6 +219,9 @@ object Str {
     val fromClient = s("من العميل", "From the client")
     val fromStudio = s("من الاستوديو", "From the studio")
     val fromYou = s("منك", "From you")
+    // Who sent a message, above the bubble: his own side is «انت» in both apps.
+    val you = s("انت", "You")
+    val admin = s("الأدمن", "Admin")
     val sellBeat = s("بيع بيت لعميل", "Sell a beat to a client")
     val pickClientFirst = s("اختار العميل الأول، وبعدين البيت اللي هيستلمه.", "Pick the client first, then the beat they get.")
     val change = s("تغيير", "Change")

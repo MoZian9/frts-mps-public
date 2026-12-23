@@ -180,7 +180,13 @@ fun AdminChatScreen(
                 com.frts.mps.core.ui.chatMessageOf(
                     o,
                     mine = !o.optBoolean("from_client"),
-                    sender = if (o.optBoolean("is_system")) "" else Str.fromClient.of(arabic)
+                    sender = when {
+                        o.optBoolean("is_system") -> Str.fromStudio.of(arabic)
+                        // The admin side is «انت»; the other side is the client by
+                        // the name he wrote, and his number when he wrote none.
+                        !o.optBoolean("from_client") -> Str.you.of(arabic)
+                        else -> title
+                    }
                 )
             }
         }

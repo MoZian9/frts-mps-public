@@ -127,5 +127,59 @@ class AdminScreensTest {
         compose.onRoot().captureRoboImage("build/screenshots/admin-chats-ar-light.png")
     }
 
-
+    /** The conversation as the admin sees it: the client by the name he wrote, and
+     *  the studio's own side «انت», above every bubble on both sides. */
+    @Test
+    fun chatLight() {
+        val client = "محمد زيان"
+        val messages = listOf(
+            com.frts.mps.core.ui.ChatMessage(
+                id = "a1", body = "مساء الخير، عايز أعرف البيت المخصوص هياخد قد إيه؟",
+                mine = false, system = false, at = "2026-12-16T19:40:00", sender = client
+            ),
+            com.frts.mps.core.ui.ChatMessage(
+                id = "a2", body = "مساء النور. البيت المخصوص خلال يومين، وهبعتلك عيّنة أول ما نخلص التوزيع.",
+                mine = true, system = false, at = "2026-12-16T19:52:00",
+                sender = com.frts.mps.core.i18n.Str.you.of(true)
+            ),
+            com.frts.mps.core.ui.ChatMessage(
+                id = "a3", body = "", mine = true, system = false, at = "2026-12-16T19:53:00",
+                path = "frts-chat/demo/voice.m4a", name = "voice.m4a", mime = "audio/mp4",
+                durationMs = 9000, sender = com.frts.mps.core.i18n.Str.you.of(true)
+            ),
+            com.frts.mps.core.ui.ChatMessage(
+                id = "a4", body = "تمام، هستلم الميكس بكرة",
+                mine = false, system = false, at = "2026-12-16T19:58:00", sender = client
+            )
+        )
+        compose.setContent {
+            brand()
+            FrtsTheme(dark = false, arabic = true) {
+                androidx.compose.material3.Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = androidx.compose.material3.MaterialTheme.colorScheme.background
+                ) {
+                    androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
+                        com.frts.mps.core.ui.ChatThread(
+                            messages = messages,
+                            arabic = true,
+                            modifier = Modifier.weight(1f),
+                            sign = { "" },
+                            onSaveFile = {},
+                            onDelete = {}
+                        )
+                        com.frts.mps.core.ui.ChatInputBar(
+                            arabic = true,
+                            busy = false,
+                            onSendText = {},
+                            onSendVoice = { _, _ -> },
+                            onAttach = {}
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("build/screenshots/admin-chat-ar-light.png")
+    }
 }

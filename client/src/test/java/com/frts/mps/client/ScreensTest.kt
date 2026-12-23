@@ -167,16 +167,20 @@ class ScreensTest {
             ),
             ChatMessage(
                 id = "m2", body = "مساء الخير، عايز أعرف البيت المخصوص هياخد قد إيه؟",
-                mine = true, system = false, at = "2026-12-16T10:14:00"
+                mine = true, system = false, at = "2026-12-16T10:14:00", sender = Str.you.of(true)
             ),
             ChatMessage(
                 id = "m3", body = "مساء النور. البيت المخصوص خلال يومين، وهبعتلك عيّنة أول ما نخلص التوزيع.",
-                mine = false, system = false, at = "2026-12-16T10:16:00", sender = "من الاستوديو"
+                mine = false, system = false, at = "2026-12-16T10:16:00", sender = Str.admin.of(true)
             ),
             ChatMessage(
                 id = "m4", body = "", mine = false, system = false, at = "2026-12-16T10:17:00",
                 path = "frts-chat/demo/voice.m4a", name = "voice.m4a", mime = "audio/mp4",
-                durationMs = 14000, sender = "من الاستوديو"
+                durationMs = 14000, sender = Str.admin.of(true)
+            ),
+            ChatMessage(
+                id = "m5", body = "وصلت، شكراً. هستنى العيّنة.", mine = true, system = false,
+                at = "2026-12-16T10:19:00", sender = Str.you.of(true)
             )
         )
         shot("chat-ar-light") {

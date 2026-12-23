@@ -64,6 +64,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -260,98 +261,110 @@ private fun ChatBubble(
             else -> Arrangement.Start
         }
     ) {
-        Surface(
+        Column(
             modifier = Modifier.widthIn(max = 320.dp),
-            shape = shape,
-            color = bubbleColor,
-            tonalElevation = if (mine || system) 0.dp else 1.dp
+            horizontalAlignment = if (mine) Alignment.End else Alignment.Start
         ) {
-            Column(
-                Modifier
-                    .combinedClickable(
-                        onClick = {},
-                        onLongClick = { onLongPress() }
-                    )
-                    .padding(horizontal = 10.dp, vertical = 7.dp)
+            // Who wrote it, on its own line above the bubble. A long name is cut
+            // with an ellipsis instead of stretching the bubble or wrapping, and
+            // the side it sits on still says which way the message went.
+            if (!system && message.sender.isNotBlank()) {
+                Text(
+                    message.sender,
+                    fontSize = 11.sp,
+                    color = if (mine) Palette.GreenDeep else Palette.Blue,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 2.dp)
+                )
+            }
+            Surface(
+                modifier = Modifier.widthIn(max = 320.dp),
+                shape = shape,
+                color = bubbleColor,
+                tonalElevation = if (mine || system) 0.dp else 1.dp
             ) {
-                if (system) {
-                    Text(
-                        Str.fromSystem.of(arabic),
-                        fontSize = 11.sp,
-                        color = Palette.GreenDeep,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                } else if (!mine && message.sender.isNotBlank() && firstOfGroup) {
-                    Text(
-                        message.sender,
-                        fontSize = 11.sp,
-                        color = Palette.Blue,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                if (message.body.isNotBlank()) {
-                    MessageText(message.body)
-                }
-                if (message.path.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    if (isVoicePath(message.path, message.mime)) {
-                        // A file that arrived in a message can be played and kept,
-                        // whether it is a voice note or a beat the studio sent.
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            VoiceBubble(message = message, arabic = arabic, audio = audio, sign = sign)
-                            IconButton(onClick = onSaveFile, modifier = Modifier.size(34.dp)) {
-                                Icon(
-                                    Icons.Filled.Download,
-                                    contentDescription = Str.saveFile.of(arabic),
-                                    tint = Palette.InkSoft,
-                                    modifier = Modifier.size(18.dp)
+                Column(
+                    Modifier
+                        .combinedClickable(
+                            onClick = {},
+                            onLongClick = { onLongPress() }
+                        )
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                ) {
+                    if (system) {
+                        Text(
+                            Str.fromSystem.of(arabic),
+                            fontSize = 11.sp,
+                            color = Palette.GreenDeep,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    if (message.body.isNotBlank()) {
+                        MessageText(message.body)
+                    }
+                    if (message.path.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        if (isVoicePath(message.path, message.mime)) {
+                            // A file that arrived in a message can be played and kept,
+                            // whether it is a voice note or a beat the studio sent.
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                VoiceBubble(message = message, arabic = arabic, audio = audio, sign = sign)
+                                IconButton(onClick = onSaveFile, modifier = Modifier.size(34.dp)) {
+                                    Icon(
+                                        Icons.Filled.Download,
+                                        contentDescription = Str.saveFile.of(arabic),
+                                        tint = Palette.InkSoft,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    message.name.ifBlank { message.path.substringAfterLast('/') },
+                                    fontSize = 13.sp,
+                                    color = Palette.InkSoft,
+                                    modifier = Modifier.widthIn(max = 190.dp)
                                 )
+                                Spacer(Modifier.width(8.dp))
+                                TextButton(onClick = onSaveFile) { Text(Str.saveFile.of(arabic), fontSize = 12.sp) }
                             }
                         }
-                    } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                message.name.ifBlank { message.path.substringAfterLast('/') },
-                                fontSize = 13.sp,
-                                color = Palette.InkSoft,
-                                modifier = Modifier.widthIn(max = 190.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            TextButton(onClick = onSaveFile) { Text(Str.saveFile.of(arabic), fontSize = 12.sp) }
-                        }
                     }
-                }
-                // The clock sits inside the bubble, bottom corner, as a messenger
-                // does it, not on a line of its own underneath.
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 2.dp),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        clockOfDate(message.at),
-                        fontSize = 10.sp,
-                        color = if (mine && !isDark()) Palette.GreenDeep else Palette.InkSoft
-                    )
-                    if (mine && !system) {
-                        Spacer(Modifier.width(3.dp))
+                    // The clock sits inside the bubble, bottom corner, as a messenger
+                    // does it, not on a line of its own underneath.
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 2.dp),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            "✓✓",
+                            clockOfDate(message.at),
                             fontSize = 10.sp,
-                            color = if (message.mine) Palette.Blue else Palette.InkSoft
+                            color = if (mine && !isDark()) Palette.GreenDeep else Palette.InkSoft
                         )
-                        // A visible way to delete, so it does not depend on
-                        // knowing that a long press exists.
-                        IconButton(
-                            onClick = { onLongPress() },
-                            modifier = Modifier.size(20.dp)
-                        ) {
-                            Icon(
-                                Icons.Filled.Delete,
-                                contentDescription = Str.deleteMessage.of(arabic),
-                                tint = Palette.InkSoft,
-                                modifier = Modifier.size(13.dp)
+                        if (mine && !system) {
+                            Spacer(Modifier.width(3.dp))
+                            Text(
+                                "✓✓",
+                                fontSize = 10.sp,
+                                color = if (message.mine) Palette.Blue else Palette.InkSoft
                             )
+                            // A visible way to delete, so it does not depend on
+                            // knowing that a long press exists.
+                            IconButton(
+                                onClick = { onLongPress() },
+                                modifier = Modifier.size(20.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.Delete,
+                                    contentDescription = Str.deleteMessage.of(arabic),
+                                    tint = Palette.InkSoft,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
                         }
                     }
                 }
