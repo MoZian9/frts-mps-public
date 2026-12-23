@@ -39,6 +39,8 @@ class AppState(val ctx: Context) {
     var promo by mutableStateOf(JSONObject())
     var devices by mutableStateOf(JSONArray())
     var blocked by mutableStateOf(false)
+    /** True once this install has written its device row, on its first real action. */
+    var registered by mutableStateOf(false)
     var profileName by mutableStateOf("")
     var profilePhone by mutableStateOf("")
 
@@ -80,10 +82,21 @@ class AppState(val ctx: Context) {
     }
 
     suspend fun boot() = io {
-        api.rpc("frts_register", JSONObject().put("p_key", deviceKey))
-        runCatching { api.rpc("frts_set_platform", JSONObject().put("p_key", deviceKey).put("p_platform", "android")) }
+        // A visitor is not a client: opening the app writes nothing. The row is
+        // written by the first real action, so a fresh install that is only
+        // looked at never appears in the studio's list.
         ready = true
         refresh()
+    }
+
+    /** The first real action registers this install, once. */
+    private suspend fun ensureRegistered() {
+        if (registered) return
+        runCatching {
+            api.rpc("frts_register", JSONObject().put("p_key", deviceKey))
+            api.rpc("frts_set_platform", JSONObject().put("p_key", deviceKey).put("p_platform", "android"))
+            registered = true
+        }
     }
 
     /** Only the conversation, for the chat that keeps itself current. */
@@ -190,6 +203,7 @@ class AppState(val ctx: Context) {
         albumVersionNote: String? = null,
         attested: Boolean = false
     ): JSONObject = io {
+        ensureRegistered()
         val args = JSONObject()
             .put("p_key", deviceKey)
             .put("p_kind", kind)
@@ -233,12 +247,14 @@ class AppState(val ctx: Context) {
 
     /** Saves only the name. The number is untouched. */
     suspend fun saveName(name: String) = io {
+        ensureRegistered()
         val res = api.rpc("frts_set_name", JSONObject().put("p_key", deviceKey).put("p_name", name))
         profileName = res.str("name")
     }
 
     /** Saves only the number. The name is untouched. */
     suspend fun savePhoneOnly(phone: String) = io {
+        ensureRegistered()
         val res = api.rpc("frts_set_phone", JSONObject().put("p_key", deviceKey).put("p_phone", phone))
         profilePhone = res.str("phone")
         session.phone = profilePhone
@@ -287,6 +303,7 @@ class AppState(val ctx: Context) {
 
     /** Sends a message to the studio, with a file attached when one was picked. */
     suspend fun sendMessage(body: String, att: JSONObject? = null, durationMs: Int = 0) = io {
+        ensureRegistered()
         val args = JSONObject().put("p_key", deviceKey).put("p_body", body)
         if (att != null) {
             args.put("p_attachment_path", att.str("path"))
